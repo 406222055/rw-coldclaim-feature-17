@@ -6,6 +6,19 @@ import (
 	"time"
 )
 
+func makeValidRequest(eventOccurredAt string) createClaimRequest {
+	return createClaimRequest{
+		ShipmentNo:         "SHIP-TEST-001",
+		StoreName:          "Test Store",
+		ContactName:        "Test Contact",
+		EventType:          "temperature",
+		TemperatureCelsius: 8.5,
+		RequestedAmount:    500,
+		Description:        "Test description with enough length",
+		EventOccurredAt:    eventOccurredAt,
+	}
+}
+
 func TestLoadValidityConfig(t *testing.T) {
 	t.Setenv("CLAIM_VALIDITY_HOURS", "48")
 	if val := loadValidityConfig(); val != 48 {
@@ -25,19 +38,10 @@ func TestLoadValidityConfig(t *testing.T) {
 
 func TestValidateCreateRequest_EventTimeRequired(t *testing.T) {
 	claimValidityHours = 72
+	now := time.Now()
 
-	req := createClaimRequest{
-		ShipmentNo:         "SHIP-TEST-001",
-		StoreName:          "Test Store",
-		ContactName:        "Test Contact",
-		EventType:          "temperature",
-		TemperatureCelsius: 8.5,
-		RequestedAmount:    500,
-		Description:        "Test description with enough length",
-		EventOccurredAt:    "",
-	}
-
-	_, err := validateCreateRequest(req)
+	req := makeValidRequest("")
+	_, err := validateCreateRequest(req, now)
 	if err == nil {
 		t.Error("expected error for missing event time")
 	}
@@ -48,19 +52,10 @@ func TestValidateCreateRequest_EventTimeRequired(t *testing.T) {
 
 func TestValidateCreateRequest_InvalidEventTime(t *testing.T) {
 	claimValidityHours = 72
+	now := time.Now()
 
-	req := createClaimRequest{
-		ShipmentNo:         "SHIP-TEST-001",
-		StoreName:          "Test Store",
-		ContactName:        "Test Contact",
-		EventType:          "temperature",
-		TemperatureCelsius: 8.5,
-		RequestedAmount:    500,
-		Description:        "Test description with enough length",
-		EventOccurredAt:    "invalid-time",
-	}
-
-	_, err := validateCreateRequest(req)
+	req := makeValidRequest("invalid-time")
+	_, err := validateCreateRequest(req, now)
 	if err == nil {
 		t.Error("expected error for invalid event time format")
 	}
@@ -71,20 +66,11 @@ func TestValidateCreateRequest_InvalidEventTime(t *testing.T) {
 
 func TestValidateCreateRequest_FutureEventTime(t *testing.T) {
 	claimValidityHours = 72
+	now := time.Now()
 
-	futureTime := time.Now().Add(1 * time.Hour).Format(time.RFC3339)
-	req := createClaimRequest{
-		ShipmentNo:         "SHIP-TEST-001",
-		StoreName:          "Test Store",
-		ContactName:        "Test Contact",
-		EventType:          "temperature",
-		TemperatureCelsius: 8.5,
-		RequestedAmount:    500,
-		Description:        "Test description with enough length",
-		EventOccurredAt:    futureTime,
-	}
-
-	_, err := validateCreateRequest(req)
+	futureTime := now.Add(1 * time.Hour).Format(time.RFC3339)
+	req := makeValidRequest(futureTime)
+	_, err := validateCreateRequest(req, now)
 	if err == nil {
 		t.Error("expected error for future event time")
 	}
@@ -95,20 +81,11 @@ func TestValidateCreateRequest_FutureEventTime(t *testing.T) {
 
 func TestValidateCreateRequest_OverdueClaim(t *testing.T) {
 	claimValidityHours = 72
+	now := time.Now()
 
-	overdueTime := time.Now().Add(-80 * time.Hour).Format(time.RFC3339)
-	req := createClaimRequest{
-		ShipmentNo:         "SHIP-TEST-001",
-		StoreName:          "Test Store",
-		ContactName:        "Test Contact",
-		EventType:          "temperature",
-		TemperatureCelsius: 8.5,
-		RequestedAmount:    500,
-		Description:        "Test description with enough length",
-		EventOccurredAt:    overdueTime,
-	}
-
-	_, err := validateCreateRequest(req)
+	overdueTime := now.Add(-80 * time.Hour).Format(time.RFC3339)
+	req := makeValidRequest(overdueTime)
+	_, err := validateCreateRequest(req, now)
 	if err == nil {
 		t.Error("expected error for overdue claim")
 	}
@@ -122,20 +99,11 @@ func TestValidateCreateRequest_OverdueClaim(t *testing.T) {
 
 func TestValidateCreateRequest_ValidClaim(t *testing.T) {
 	claimValidityHours = 72
+	now := time.Now()
 
-	validTime := time.Now().Add(-2 * time.Hour).Format(time.RFC3339)
-	req := createClaimRequest{
-		ShipmentNo:         "SHIP-TEST-001",
-		StoreName:          "Test Store",
-		ContactName:        "Test Contact",
-		EventType:          "temperature",
-		TemperatureCelsius: 8.5,
-		RequestedAmount:    500,
-		Description:        "Test description with enough length",
-		EventOccurredAt:    validTime,
-	}
-
-	eventTime, err := validateCreateRequest(req)
+	validTime := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	req := makeValidRequest(validTime)
+	eventTime, err := validateCreateRequest(req, now)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -146,24 +114,114 @@ func TestValidateCreateRequest_ValidClaim(t *testing.T) {
 
 func TestValidateCreateRequest_LocalDateTimeFormat(t *testing.T) {
 	claimValidityHours = 72
+	now := time.Now()
 
-	validTime := time.Now().Add(-24 * time.Hour).Format("2006-01-02T15:04")
-	req := createClaimRequest{
-		ShipmentNo:         "SHIP-TEST-001",
-		StoreName:          "Test Store",
-		ContactName:        "Test Contact",
-		EventType:          "temperature",
-		TemperatureCelsius: 8.5,
-		RequestedAmount:    500,
-		Description:        "Test description with enough length",
-		EventOccurredAt:    validTime,
-	}
-
-	eventTime, err := validateCreateRequest(req)
+	validTime := now.Add(-24 * time.Hour).Format("2006-01-02T15:04")
+	req := makeValidRequest(validTime)
+	eventTime, err := validateCreateRequest(req, now)
 	if err != nil {
 		t.Errorf("unexpected error for local datetime format: %v", err)
 	}
 	if eventTime.IsZero() {
 		t.Error("expected valid event time")
+	}
+}
+
+func TestValidateCreateRequest_ExactlyAtDeadline_Rejected(t *testing.T) {
+	claimValidityHours = 72
+	now := time.Now()
+
+	eventTime := now.Add(-72 * time.Hour)
+	req := makeValidRequest(eventTime.Format(time.RFC3339))
+	_, err := validateCreateRequest(req, now)
+	if err == nil {
+		t.Error("expected error for claim exactly at deadline (remaining=0)")
+	}
+	if !strings.Contains(err.Error(), "overdue") {
+		t.Errorf("expected 'overdue' for boundary case, got: %v", err)
+	}
+}
+
+func TestValidateCreateRequest_OneSecondBeforeDeadline_Accepted(t *testing.T) {
+	claimValidityHours = 72
+	now := time.Now()
+
+	eventTime := now.Add(-72*time.Hour + 1*time.Second)
+	req := makeValidRequest(eventTime.Format(time.RFC3339))
+	result, err := validateCreateRequest(req, now)
+	if err != nil {
+		t.Errorf("expected acceptance for claim 1s before deadline, got: %v", err)
+	}
+	if result.IsZero() {
+		t.Error("expected valid event time")
+	}
+}
+
+func TestValidateCreateRequest_ConsistentTimestampForValidationAndSave(t *testing.T) {
+	claimValidityHours = 72
+
+	submittedAt := time.Now()
+
+	eventTime := submittedAt.Add(-71*time.Hour - 59*time.Minute - 30*time.Second)
+	req := makeValidRequest(eventTime.Format(time.RFC3339))
+
+	result, err := validateCreateRequest(req, submittedAt)
+	if err != nil {
+		t.Fatalf("expected acceptance, got: %v", err)
+	}
+
+	submitDelay := submittedAt.Sub(result)
+	validityDuration := time.Duration(claimValidityHours) * time.Hour
+	if submitDelay > validityDuration {
+		t.Errorf("inconsistency: validation passed but submitDelay=%v exceeds validity=%v",
+			submitDelay, validityDuration)
+	}
+}
+
+func TestValidateCreateRequest_SimulatedRaceCondition(t *testing.T) {
+	claimValidityHours = 72
+
+	submittedAt := time.Now()
+
+	eventTime := submittedAt.Add(-71*time.Hour - 59*time.Minute - 59*time.Second)
+	req := makeValidRequest(eventTime.Format(time.RFC3339))
+
+	result, err := validateCreateRequest(req, submittedAt)
+	if err != nil {
+		t.Fatalf("validation should pass with submittedAt, got: %v", err)
+	}
+
+	createdAt := submittedAt
+
+	submitDelay := createdAt.Sub(result)
+	validityDuration := time.Duration(claimValidityHours) * time.Hour
+	if submitDelay > validityDuration {
+		t.Errorf("TOCTOU bug: claim passed validation but appears overdue with createdAt. "+
+			"submitDelay=%v, validity=%v", submitDelay, validityDuration)
+	}
+}
+
+func TestValidateCreateRequest_SimulatedRaceCondition_OldBug(t *testing.T) {
+	claimValidityHours = 72
+
+	validationTime := time.Now()
+
+	eventTime := validationTime.Add(-71*time.Hour - 59*time.Minute - 59*time.Second)
+	req := makeValidRequest(eventTime.Format(time.RFC3339))
+
+	_, err := validateCreateRequest(req, validationTime)
+	if err != nil {
+		t.Fatalf("validation should pass, got: %v", err)
+	}
+
+	saveTime := validationTime.Add(2 * time.Second)
+
+	submitDelay := saveTime.Sub(eventTime)
+	validityDuration := time.Duration(claimValidityHours) * time.Hour
+
+	if submitDelay > validityDuration {
+		t.Logf("Confirmed: with separate time.Now() calls, claim would appear overdue. "+
+			"validationTime=%v, saveTime=%v, submitDelay=%v, validity=%v",
+			validationTime, saveTime, submitDelay, validityDuration)
 	}
 }

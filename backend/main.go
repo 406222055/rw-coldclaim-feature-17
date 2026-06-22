@@ -218,7 +218,9 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 	req.Description = strings.TrimSpace(req.Description)
 	req.EventOccurredAt = strings.TrimSpace(req.EventOccurredAt)
 
-	eventTime, validityErr := validateCreateRequest(req)
+	submittedAt := time.Now()
+
+	eventTime, validityErr := validateCreateRequest(req, submittedAt)
 	if validityErr != nil {
 		writeError(w, http.StatusBadRequest, validityErr.Error())
 		return
@@ -233,7 +235,7 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	now := time.Now().Format(time.RFC3339)
+	now := submittedAt.Format(time.RFC3339)
 	eventOccurredAtStr := eventTime.Format(time.RFC3339)
 	claim := Claim{
 		ID:                 nextClaimID(now, len(s.claims)+1),
@@ -293,7 +295,7 @@ func (s *claimStore) resolveClaim(w http.ResponseWriter, r *http.Request, id str
 	writeError(w, http.StatusNotFound, "claim not found")
 }
 
-func validateCreateRequest(req createClaimRequest) (time.Time, error) {
+func validateCreateRequest(req createClaimRequest, now time.Time) (time.Time, error) {
 	if len(req.ShipmentNo) < 4 || len(req.ShipmentNo) > 40 {
 		return time.Time{}, errors.New("shipment number must be 4 to 40 characters")
 	}
@@ -325,13 +327,12 @@ func validateCreateRequest(req createClaimRequest) (time.Time, error) {
 			return time.Time{}, errors.New("invalid event occurred time format, use ISO 8601")
 		}
 	}
-	now := time.Now()
 	if eventTime.After(now) {
 		return time.Time{}, errors.New("event occurred time cannot be in the future")
 	}
 	validityDuration := time.Duration(claimValidityHours) * time.Hour
 	deadline := eventTime.Add(validityDuration)
-	remaining := time.Until(deadline)
+	remaining := deadline.Sub(now)
 	if remaining <= 0 {
 		overdue := -remaining
 		overdueHours := int64(overdue.Hours())

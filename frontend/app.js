@@ -214,10 +214,8 @@ function renderClaims() {
     );
 
     if (claim.eventOccurredAt) {
-      const now = new Date();
       const eventTime = new Date(claim.eventOccurredAt);
       const validityMs = state.config.claimValidityHours * 60 * 60 * 1000;
-      const deadline = new Date(eventTime.getTime() + validityMs);
       const submitted = new Date(claim.createdAt);
       const submitDelay = submitted - eventTime;
 
