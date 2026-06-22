@@ -127,6 +127,85 @@ func TestValidateCreateRequest_LocalDateTimeFormat(t *testing.T) {
 	}
 }
 
+func TestValidateCreateRequest_RFC3339Nano_WithMilliseconds(t *testing.T) {
+	claimValidityHours = 72
+	now := time.Now()
+
+	eventTime := now.Add(-2 * time.Hour)
+	msFormat := eventTime.Format(time.RFC3339Nano)
+	req := makeValidRequest(msFormat)
+	result, err := validateCreateRequest(req, now)
+	if err != nil {
+		t.Errorf("unexpected error for RFC3339Nano with ms: %v", err)
+	}
+	if result.Sub(eventTime).Abs() > time.Millisecond {
+		t.Errorf("parsed time %v differs from input %v", result, eventTime)
+	}
+}
+
+func TestValidateCreateRequest_SavedTimestampPreservesMilliseconds(t *testing.T) {
+	claimValidityHours = 72
+
+	submittedAt := time.Now().Truncate(time.Second).Add(500 * time.Millisecond)
+	eventTime := submittedAt.Add(-2 * time.Hour).Truncate(time.Second).Add(123 * time.Millisecond)
+
+	req := makeValidRequest(eventTime.Format(time.RFC3339Nano))
+	parsedEventTime, err := validateCreateRequest(req, submittedAt)
+	if err != nil {
+		t.Fatalf("validation failed: %v", err)
+	}
+
+	savedCreatedAt := submittedAt.Format(time.RFC3339Nano)
+	savedEventAt := parsedEventTime.Format(time.RFC3339Nano)
+
+	reparsedCreatedAt, _ := time.Parse(time.RFC3339Nano, savedCreatedAt)
+	reparsedEventAt, _ := time.Parse(time.RFC3339Nano, savedEventAt)
+
+	if !reparsedCreatedAt.Equal(submittedAt) {
+		t.Errorf("CreatedAt lost precision: stored %v != original %v", reparsedCreatedAt, submittedAt)
+	}
+	if !reparsedEventAt.Equal(parsedEventTime) {
+		t.Errorf("EventOccurredAt lost precision: stored %v != original %v", reparsedEventAt, parsedEventTime)
+	}
+
+	submitDelay := reparsedCreatedAt.Sub(reparsedEventAt)
+	validityDuration := time.Duration(claimValidityHours) * time.Hour
+	if submitDelay >= validityDuration {
+		t.Errorf("after round-trip, submitDelay=%v should be < validity=%v", submitDelay, validityDuration)
+	}
+}
+
+func TestValidateCreateRequest_BoundaryWithMillisecondPrecision(t *testing.T) {
+	claimValidityHours = 72
+
+	base := time.Now().Truncate(time.Second)
+
+	cases := []struct {
+		name        string
+		eventOffset time.Duration
+		expectErr   bool
+	}{
+		{"1ms before deadline", -72*time.Hour + 1*time.Millisecond, false},
+		{"exactly at deadline", -72 * time.Hour, true},
+		{"1ms after deadline", -72*time.Hour - 1*time.Millisecond, true},
+		{"1s before deadline", -72*time.Hour + 1*time.Second, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eventTime := base.Add(tc.eventOffset)
+			req := makeValidRequest(eventTime.Format(time.RFC3339Nano))
+			_, err := validateCreateRequest(req, base)
+			if tc.expectErr && err == nil {
+				t.Errorf("expected rejection but got acceptance for %v", tc.eventOffset)
+			}
+			if !tc.expectErr && err != nil {
+				t.Errorf("expected acceptance but got error for %v: %v", tc.eventOffset, err)
+			}
+		})
+	}
+}
+
 func TestValidateCreateRequest_ExactlyAtDeadline_Rejected(t *testing.T) {
 	claimValidityHours = 72
 	now := time.Now()

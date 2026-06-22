@@ -214,15 +214,14 @@ function renderClaims() {
     );
 
     if (claim.eventOccurredAt) {
-      const eventTime = new Date(claim.eventOccurredAt);
-      const validityMs = state.config.claimValidityHours * 60 * 60 * 1000;
-      const submitted = new Date(claim.createdAt);
-      const submitDelay = submitted - eventTime;
+      const validityMs = getValidityMs();
+      const submitDelay = getSubmitDelayMs(claim);
+      const overdue = isClaimOverdue(claim);
 
       let timingLabel, timingValue;
-      if (submitDelay > validityMs) {
-        const overdue = submitDelay - validityMs;
-        const overdueHours = Math.floor(overdue / (1000 * 60 * 60));
+      if (overdue) {
+        const overdueMs = submitDelay - validityMs;
+        const overdueHours = Math.floor(overdueMs / (1000 * 60 * 60));
         timingLabel = "提交时效";
         timingValue = `超期 ${overdueHours} 小时`;
         const timingItem = detailItem(timingLabel, timingValue);
@@ -299,11 +298,7 @@ function renderSummary() {
 
   let overdueCount = 0;
   newDataClaims.forEach((claim) => {
-    const eventTime = new Date(claim.eventOccurredAt);
-    const submitted = new Date(claim.createdAt);
-    const validityMs = state.config.claimValidityHours * 60 * 60 * 1000;
-    const submitDelay = submitted - eventTime;
-    if (submitDelay > validityMs) {
+    if (isClaimOverdue(claim)) {
       overdueCount++;
     }
   });
@@ -334,6 +329,23 @@ function detailItem(label, value) {
   title.textContent = label;
   item.append(title, document.createTextNode(value));
   return item;
+}
+
+function getSubmitDelayMs(claim) {
+  if (!claim.eventOccurredAt) return null;
+  const eventTime = new Date(claim.eventOccurredAt);
+  const submitted = new Date(claim.createdAt);
+  return submitted - eventTime;
+}
+
+function getValidityMs() {
+  return state.config.claimValidityHours * 60 * 60 * 1000;
+}
+
+function isClaimOverdue(claim) {
+  const delay = getSubmitDelayMs(claim);
+  if (delay === null) return false;
+  return delay >= getValidityMs();
 }
 
 function formatMoney(value) {

@@ -235,8 +235,8 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	now := submittedAt.Format(time.RFC3339)
-	eventOccurredAtStr := eventTime.Format(time.RFC3339)
+	now := submittedAt.Format(time.RFC3339Nano)
+	eventOccurredAtStr := eventTime.Format(time.RFC3339Nano)
 	claim := Claim{
 		ID:                 nextClaimID(now, len(s.claims)+1),
 		ShipmentNo:         req.ShipmentNo,
@@ -284,7 +284,7 @@ func (s *claimStore) resolveClaim(w http.ResponseWriter, r *http.Request, id str
 		s.claims[i].Status = req.Status
 		s.claims[i].ApprovedAmount = req.ApprovedAmount
 		s.claims[i].HandlerNote = req.HandlerNote
-		s.claims[i].UpdatedAt = time.Now().Format(time.RFC3339)
+		s.claims[i].UpdatedAt = time.Now().Format(time.RFC3339Nano)
 		if err := s.saveLocked(); err != nil {
 			writeError(w, http.StatusInternalServerError, "save claim failed")
 			return
@@ -320,11 +320,14 @@ func validateCreateRequest(req createClaimRequest, now time.Time) (time.Time, er
 	if req.EventOccurredAt == "" {
 		return time.Time{}, errors.New("event occurred time is required")
 	}
-	eventTime, err := time.Parse(time.RFC3339, req.EventOccurredAt)
+	eventTime, err := time.Parse(time.RFC3339Nano, req.EventOccurredAt)
 	if err != nil {
-		eventTime, err = time.Parse("2006-01-02T15:04", req.EventOccurredAt)
+		eventTime, err = time.Parse(time.RFC3339, req.EventOccurredAt)
 		if err != nil {
-			return time.Time{}, errors.New("invalid event occurred time format, use ISO 8601")
+			eventTime, err = time.Parse("2006-01-02T15:04", req.EventOccurredAt)
+			if err != nil {
+				return time.Time{}, errors.New("invalid event occurred time format, use ISO 8601")
+			}
 		}
 	}
 	if eventTime.After(now) {
@@ -394,8 +397,8 @@ func (s *claimStore) saveLocked() error {
 
 func seedClaims() []Claim {
 	now := time.Now().Add(-2 * time.Hour)
-	nowStr := now.Format(time.RFC3339)
-	eventTime := now.Add(-30 * time.Minute).Format(time.RFC3339)
+	nowStr := now.Format(time.RFC3339Nano)
+	eventTime := now.Add(-30 * time.Minute).Format(time.RFC3339Nano)
 	return []Claim{
 		{
 			ID:                 "CLM-" + time.Now().Format("20060102") + "-0001",
