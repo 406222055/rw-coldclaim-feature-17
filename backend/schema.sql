@@ -10,6 +10,7 @@ CREATE TABLE coldchain_claims (
     status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'more_info')),
     approved_amount REAL NOT NULL DEFAULT 0 CHECK (approved_amount >= 0),
     handler_note TEXT NOT NULL DEFAULT '',
+    event_occurred_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -30,6 +31,7 @@ INSERT INTO coldchain_claims (
     status,
     approved_amount,
     handler_note,
+    event_occurred_at,
     created_at,
     updated_at
 ) VALUES (
@@ -44,6 +46,7 @@ INSERT INTO coldchain_claims (
     'pending',
     0,
     '',
+    '2026-06-21T08:30:00+08:00',
     '2026-06-21T09:00:00+08:00',
     '2026-06-21T09:00:00+08:00'
 );

@@ -26,6 +26,7 @@
     "status": "approved",
     "approvedAmount": 1180.5,
     "handlerNote": "Auto verification approved.",
+    "eventOccurredAt": "2026-06-21T20:20:00+08:00",
     "createdAt": "2026-06-21T20:51:23+08:00",
     "updatedAt": "2026-06-21T20:51:23+08:00"
   },
@@ -41,7 +42,24 @@
     "status": "approved",
     "approvedAmount": 620,
     "handlerNote": "Auto verification after rename approved.",
+    "eventOccurredAt": "2026-06-20T08:00:00+08:00",
     "createdAt": "2026-06-21T20:55:05+08:00",
     "updatedAt": "2026-06-21T20:55:05+08:00"
+  },
+  {
+    "id": "CLM-20260622-0004",
+    "shipmentNo": "SHIP-TEST-4298",
+    "storeName": "Test Store",
+    "contactName": "Test Contact",
+    "eventType": "temperature",
+    "temperatureCelsius": 8.5,
+    "requestedAmount": 500,
+    "description": "Valid test claim - 2 hours ago",
+    "status": "pending",
+    "approvedAmount": 0,
+    "handlerNote": "",
+    "eventOccurredAt": "2026-06-22T09:11:38+08:00",
+    "createdAt": "2026-06-22T11:11:38+08:00",
+    "updatedAt": "2026-06-22T11:11:38+08:00"
   }
 ]

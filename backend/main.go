@@ -9,12 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 const listenAddr = "127.0.0.1:18176"
+
+var claimValidityHours int64
 
 var (
 	validEventTypes = map[string]bool{
@@ -43,6 +46,7 @@ type Claim struct {
 	Status             string  `json:"status"`
 	ApprovedAmount     float64 `json:"approvedAmount"`
 	HandlerNote        string  `json:"handlerNote"`
+	EventOccurredAt    *string `json:"eventOccurredAt,omitempty"`
 	CreatedAt          string  `json:"createdAt"`
 	UpdatedAt          string  `json:"updatedAt"`
 }
@@ -55,6 +59,7 @@ type createClaimRequest struct {
 	TemperatureCelsius float64 `json:"temperatureCelsius"`
 	RequestedAmount    float64 `json:"requestedAmount"`
 	Description        string  `json:"description"`
+	EventOccurredAt    string  `json:"eventOccurredAt"`
 }
 
 type resolveClaimRequest struct {
@@ -70,6 +75,8 @@ type claimStore struct {
 }
 
 func main() {
+	claimValidityHours = loadValidityConfig()
+
 	exePath, err := os.Executable()
 	if err != nil {
 		log.Fatal(err)
@@ -81,6 +88,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/config", configHandler)
 	mux.HandleFunc("/api/claims", store.claimsHandler)
 	mux.HandleFunc("/api/claims/", store.claimHandler)
 
@@ -88,7 +96,28 @@ func main() {
 	mux.Handle("/", http.FileServer(http.Dir(frontendDir)))
 
 	log.Printf("coldchain claim service listening on http://%s", listenAddr)
+	log.Printf("claim validity period: %d hours", claimValidityHours)
 	log.Fatal(http.ListenAndServe(listenAddr, loggingMiddleware(mux)))
+}
+
+func loadValidityConfig() int64 {
+	envVal := os.Getenv("CLAIM_VALIDITY_HOURS")
+	if envVal != "" {
+		if val, err := strconv.ParseInt(envVal, 10, 64); err == nil && val > 0 {
+			return val
+		}
+	}
+	return 72
+}
+
+func configHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"claimValidityHours": claimValidityHours,
+	})
 }
 
 func newClaimStore(path string) (*claimStore, error) {
@@ -187,8 +216,11 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 	req.ContactName = strings.TrimSpace(req.ContactName)
 	req.EventType = normalizeKey(req.EventType)
 	req.Description = strings.TrimSpace(req.Description)
-	if err := validateCreateRequest(req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	req.EventOccurredAt = strings.TrimSpace(req.EventOccurredAt)
+
+	eventTime, validityErr := validateCreateRequest(req)
+	if validityErr != nil {
+		writeError(w, http.StatusBadRequest, validityErr.Error())
 		return
 	}
 
@@ -202,6 +234,7 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now().Format(time.RFC3339)
+	eventOccurredAtStr := eventTime.Format(time.RFC3339)
 	claim := Claim{
 		ID:                 nextClaimID(now, len(s.claims)+1),
 		ShipmentNo:         req.ShipmentNo,
@@ -214,6 +247,7 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 		Status:             "pending",
 		ApprovedAmount:     0,
 		HandlerNote:        "",
+		EventOccurredAt:    &eventOccurredAtStr,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -259,29 +293,75 @@ func (s *claimStore) resolveClaim(w http.ResponseWriter, r *http.Request, id str
 	writeError(w, http.StatusNotFound, "claim not found")
 }
 
-func validateCreateRequest(req createClaimRequest) error {
+func validateCreateRequest(req createClaimRequest) (time.Time, error) {
 	if len(req.ShipmentNo) < 4 || len(req.ShipmentNo) > 40 {
-		return errors.New("shipment number must be 4 to 40 characters")
+		return time.Time{}, errors.New("shipment number must be 4 to 40 characters")
 	}
 	if req.StoreName == "" || len(req.StoreName) > 80 {
-		return errors.New("store name is required and must be within 80 characters")
+		return time.Time{}, errors.New("store name is required and must be within 80 characters")
 	}
 	if req.ContactName == "" || len(req.ContactName) > 40 {
-		return errors.New("contact name is required and must be within 40 characters")
+		return time.Time{}, errors.New("contact name is required and must be within 40 characters")
 	}
 	if !validEventTypes[req.EventType] {
-		return errors.New("invalid event type")
+		return time.Time{}, errors.New("invalid event type")
 	}
 	if req.TemperatureCelsius < -40 || req.TemperatureCelsius > 40 {
-		return errors.New("temperature must be between -40 and 40")
+		return time.Time{}, errors.New("temperature must be between -40 and 40")
 	}
 	if req.RequestedAmount <= 0 || req.RequestedAmount > 100000 {
-		return errors.New("requested amount must be between 0 and 100000")
+		return time.Time{}, errors.New("requested amount must be between 0 and 100000")
 	}
 	if len(req.Description) < 8 || len(req.Description) > 500 {
-		return errors.New("description must be 8 to 500 characters")
+		return time.Time{}, errors.New("description must be 8 to 500 characters")
 	}
-	return nil
+	if req.EventOccurredAt == "" {
+		return time.Time{}, errors.New("event occurred time is required")
+	}
+	eventTime, err := time.Parse(time.RFC3339, req.EventOccurredAt)
+	if err != nil {
+		eventTime, err = time.Parse("2006-01-02T15:04", req.EventOccurredAt)
+		if err != nil {
+			return time.Time{}, errors.New("invalid event occurred time format, use ISO 8601")
+		}
+	}
+	now := time.Now()
+	if eventTime.After(now) {
+		return time.Time{}, errors.New("event occurred time cannot be in the future")
+	}
+	validityDuration := time.Duration(claimValidityHours) * time.Hour
+	deadline := eventTime.Add(validityDuration)
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		overdue := -remaining
+		overdueHours := int64(overdue.Hours())
+		overdueDays := overdueHours / 24
+		remainingHours := overdueHours % 24
+		var overdueStr string
+		if overdueDays > 0 {
+			overdueStr = fmt.Sprintf("%d天%d小时", overdueDays, remainingHours)
+		} else {
+			overdueStr = fmt.Sprintf("%d小时", overdueHours)
+		}
+		return time.Time{}, fmt.Errorf("claim application overdue: exceeded the %d-hour validity period by %s. Claims must be submitted within %d hours of the incident.",
+			claimValidityHours, overdueStr, claimValidityHours)
+	}
+	remainingHours := int64(remaining.Hours())
+	remainingDays := remainingHours / 24
+	remainingHours = remainingHours % 24
+	var remainingStr string
+	if remainingDays > 0 {
+		remainingStr = fmt.Sprintf("%d天%d小时", remainingDays, remainingHours)
+	} else {
+		remainingMinutes := int64(remaining.Minutes()) % 60
+		if remainingHours > 0 {
+			remainingStr = fmt.Sprintf("%d小时%d分钟", remainingHours, remainingMinutes)
+		} else {
+			remainingStr = fmt.Sprintf("%d分钟", remainingMinutes)
+		}
+	}
+	log.Printf("claim validity check passed, remaining time: %s", remainingStr)
+	return eventTime, nil
 }
 
 func validateResolveRequest(req resolveClaimRequest) error {
@@ -312,7 +392,9 @@ func (s *claimStore) saveLocked() error {
 }
 
 func seedClaims() []Claim {
-	now := time.Now().Add(-2 * time.Hour).Format(time.RFC3339)
+	now := time.Now().Add(-2 * time.Hour)
+	nowStr := now.Format(time.RFC3339)
+	eventTime := now.Add(-30 * time.Minute).Format(time.RFC3339)
 	return []Claim{
 		{
 			ID:                 "CLM-" + time.Now().Format("20060102") + "-0001",
@@ -326,8 +408,9 @@ func seedClaims() []Claim {
 			Status:             "pending",
 			ApprovedAmount:     0,
 			HandlerNote:        "",
-			CreatedAt:          now,
-			UpdatedAt:          now,
+			EventOccurredAt:    &eventTime,
+			CreatedAt:          nowStr,
+			UpdatedAt:          nowStr,
 		},
 	}
 }

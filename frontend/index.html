@@ -59,6 +59,10 @@
                 </select>
               </label>
               <label>
+                <span>异常发生时间</span>
+                <input name="eventOccurredAt" type="datetime-local" required>
+              </label>
+              <label>
                 <span>到货温度</span>
                 <input name="temperatureCelsius" type="number" min="-40" max="40" step="0.1" value="8.5" required>
               </label>
@@ -70,6 +74,7 @@
                 <span>异常说明</span>
                 <textarea name="description" rows="4" minlength="8" maxlength="500" placeholder="Describe the temperature breach, delay, damaged packaging, or shortage." required></textarea>
               </label>
+              <p id="validityWarning" class="message validity-warning" role="status"></p>
               <button class="primary-action" type="submit">提交赔付申请</button>
               <p id="formMessage" class="message" role="status"></p>
             </form>

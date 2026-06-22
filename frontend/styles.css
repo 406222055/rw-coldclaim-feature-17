@@ -223,6 +223,22 @@ textarea:focus {
   color: var(--ok);
 }
 
+.message.warning {
+  color: var(--warn);
+}
+
+.validity-warning {
+  margin-bottom: -4px;
+  padding: 8px 10px;
+  background: #fff7df;
+  border-radius: 6px;
+  border: 1px solid #e6d1a0;
+}
+
+.validity-warning:empty {
+  display: none;
+}
+
 .list-head {
   align-items: flex-start;
 }
@@ -325,7 +341,7 @@ textarea:focus {
 
 .details {
   display: grid;
-  grid-template-columns: repeat(4, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 8px;
   margin-bottom: 12px;
 }
