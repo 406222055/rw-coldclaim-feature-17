@@ -218,7 +218,7 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 	req.Description = strings.TrimSpace(req.Description)
 	req.EventOccurredAt = strings.TrimSpace(req.EventOccurredAt)
 
-	submittedAt := time.Now()
+	submittedAt := time.Now().Truncate(time.Millisecond)
 
 	eventTime, validityErr := validateCreateRequest(req, submittedAt)
 	if validityErr != nil {
@@ -284,7 +284,7 @@ func (s *claimStore) resolveClaim(w http.ResponseWriter, r *http.Request, id str
 		s.claims[i].Status = req.Status
 		s.claims[i].ApprovedAmount = req.ApprovedAmount
 		s.claims[i].HandlerNote = req.HandlerNote
-		s.claims[i].UpdatedAt = time.Now().Format(time.RFC3339Nano)
+		s.claims[i].UpdatedAt = time.Now().Truncate(time.Millisecond).Format(time.RFC3339Nano)
 		if err := s.saveLocked(); err != nil {
 			writeError(w, http.StatusInternalServerError, "save claim failed")
 			return
@@ -330,6 +330,8 @@ func validateCreateRequest(req createClaimRequest, now time.Time) (time.Time, er
 			}
 		}
 	}
+	eventTime = eventTime.Truncate(time.Millisecond)
+	now = now.Truncate(time.Millisecond)
 	if eventTime.After(now) {
 		return time.Time{}, errors.New("event occurred time cannot be in the future")
 	}

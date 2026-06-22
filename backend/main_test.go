@@ -304,3 +304,150 @@ func TestValidateCreateRequest_SimulatedRaceCondition_OldBug(t *testing.T) {
 			validationTime, saveTime, submitDelay, validityDuration)
 	}
 }
+
+func jsIsClaimOverdue(claimEventOccurredAt, claimCreatedAt time.Time, validityHours int64) bool {
+	delayMs := claimCreatedAt.UnixNano()/int64(time.Millisecond) - claimEventOccurredAt.UnixNano()/int64(time.Millisecond)
+	validityMs := validityHours * 60 * 60 * 1000
+	return delayMs >= validityMs
+}
+
+func TestFrontendBackendConsistency_AcceptedClaimsNeverOverdue(t *testing.T) {
+	claimValidityHours = 72
+	validityDuration := time.Duration(claimValidityHours) * time.Hour
+
+	submittedAt := time.Now()
+
+	cases := []struct {
+		name        string
+		eventOffset time.Duration
+		shouldPass  bool
+	}{
+		{"0ms before deadline", -validityDuration + 1*time.Millisecond, true},
+		{"1ms before deadline", -validityDuration + 1*time.Millisecond + 1*time.Nanosecond, true},
+		{"1s before deadline", -validityDuration + 1*time.Second, true},
+		{"1h before deadline", -validityDuration + 1*time.Hour, true},
+		{"exactly at deadline", -validityDuration, false},
+		{"1ms after deadline", -validityDuration - 1*time.Millisecond, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eventTime := submittedAt.Add(tc.eventOffset)
+			req := makeValidRequest(eventTime.Format(time.RFC3339Nano))
+
+			parsedEventTime, err := validateCreateRequest(req, submittedAt)
+
+			if tc.shouldPass {
+				if err != nil {
+					t.Fatalf("expected backend to accept, but rejected: %v", err)
+				}
+
+				jsOverdue := jsIsClaimOverdue(parsedEventTime, submittedAt, claimValidityHours)
+				if jsOverdue {
+					t.Errorf("inconsistency: backend accepted but frontend would mark overdue. "+
+						"eventOffset=%v, submitDelay=%v, validity=%v",
+						tc.eventOffset, submittedAt.Sub(parsedEventTime), validityDuration)
+				}
+
+				deadline := parsedEventTime.Add(validityDuration)
+				remaining := deadline.Sub(submittedAt)
+				if remaining <= 0 {
+					t.Errorf("remaining should be >0 for accepted claim, got %v", remaining)
+				}
+			} else {
+				if err == nil {
+					t.Fatalf("expected backend to reject, but accepted")
+				}
+
+				if tc.eventOffset == -validityDuration {
+					jsOverdue := jsIsClaimOverdue(eventTime, submittedAt, claimValidityHours)
+					if !jsOverdue {
+						t.Errorf("inconsistency: backend rejected at deadline but frontend would not mark overdue")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestFrontendBackendConsistency_OldDataNotOverdue(t *testing.T) {
+	claimValidityHours = 72
+
+	oldDataClaim := struct {
+		EventOccurredAt *time.Time
+	}{
+		EventOccurredAt: nil,
+	}
+
+	if oldDataClaim.EventOccurredAt != nil {
+		t.Error("old data should have nil eventOccurredAt")
+	}
+
+	delay := func() *int64 {
+		if oldDataClaim.EventOccurredAt == nil {
+			return nil
+		}
+		d := int64(0)
+		return &d
+	}()
+	if delay != nil {
+		t.Error("delay should be null for old data")
+	}
+
+	isOverdue := func() bool {
+		if delay == nil {
+			return false
+		}
+		return *delay >= claimValidityHours*60*60*1000
+	}()
+	if isOverdue {
+		t.Error("old data should never be marked as overdue")
+	}
+}
+
+func TestFrontendBackendConsistency_DeadlineBoundary(t *testing.T) {
+	claimValidityHours = 72
+	validityDuration := time.Duration(claimValidityHours) * time.Hour
+
+	base := time.Now().Truncate(time.Second).Add(123 * time.Millisecond).Add(456 * time.Nanosecond)
+
+	testCases := []struct {
+		name              string
+		eventOffset       time.Duration
+		expectConsistent  bool
+	}{
+		{"1ns before deadline (after truncation)", -validityDuration + 1*time.Nanosecond, true},
+		{"exactly at deadline", -validityDuration, true},
+		{"1ns after deadline (after truncation)", -validityDuration - 1*time.Nanosecond, true},
+		{"1ms before deadline", -validityDuration + 1*time.Millisecond, true},
+		{"1ms after deadline", -validityDuration - 1*time.Millisecond, true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			eventTime := base.Add(tc.eventOffset)
+			req := makeValidRequest(eventTime.Format(time.RFC3339Nano))
+
+			_, err := validateCreateRequest(req, base)
+			backEndRejected := err != nil && strings.Contains(err.Error(), "overdue")
+
+			parsedBase, _ := time.Parse(time.RFC3339Nano, base.Truncate(time.Millisecond).Format(time.RFC3339Nano))
+			parsedEvent, _ := time.Parse(time.RFC3339Nano, eventTime.Truncate(time.Millisecond).Format(time.RFC3339Nano))
+			jsDelayMs := parsedBase.UnixNano()/int64(time.Millisecond) - parsedEvent.UnixNano()/int64(time.Millisecond)
+			validityMs := claimValidityHours * 60 * 60 * 1000
+			frontEndOverdue := jsDelayMs >= validityMs
+
+			if backEndRejected != frontEndOverdue {
+				submitDelay := base.Sub(eventTime)
+				t.Errorf("boundary inconsistency at submitDelay=%v (ns=%v). "+
+					"backend reject=%v, frontend overdue=%v. "+
+					"jsDelayMs=%v, validityMs=%v, jsDelayMs-validityMs=%v. "+
+					"truncated eventTime=%v, truncated base=%v",
+					submitDelay, submitDelay.Nanoseconds(),
+					backEndRejected, frontEndOverdue,
+					jsDelayMs, validityMs, jsDelayMs-validityMs,
+					parsedEvent, parsedBase)
+			}
+		})
+	}
+}
